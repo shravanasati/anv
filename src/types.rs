@@ -11,14 +11,6 @@ pub enum Translation {
 }
 
 impl Translation {
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Translation::Sub => "sub",
-            Translation::Dub => "dub",
-            Translation::Raw => "raw",
-        }
-    }
-
     pub fn label(self) -> &'static str {
         match self {
             Translation::Sub => "Sub",
@@ -38,35 +30,24 @@ impl fmt::Display for Translation {
 pub struct ShowInfo {
     pub id: String,
     pub title: String,
+    pub mal_id: Option<String>,
     pub available_eps: EpisodeCounts,
+}
+
+impl ShowInfo {
+    pub fn episode_count_for(&self, translation: Translation) -> usize {
+        match translation {
+            Translation::Sub => self.available_eps.sub,
+            Translation::Dub => self.available_eps.dub,
+            Translation::Raw => 0,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Default)]
 pub struct EpisodeCounts {
     pub sub: usize,
     pub dub: usize,
-}
-
-#[derive(Debug, Clone)]
-pub struct MangaInfo {
-    pub id: String,
-    pub title: String,
-    pub available_chapters: ChapterCounts,
-}
-
-#[derive(Debug, Clone, Default)]
-pub struct ChapterCounts {
-    pub sub: usize,
-    pub raw: usize,
-}
-
-/// A manga chapter with a human-readable display label (e.g. `"271.5"`) and a
-/// provider-specific identifier used to fetch pages (may differ from the label,
-/// e.g. a UUID on MangaDex or a URL slug on Mangapill).
-#[derive(Debug, Clone)]
-pub struct Chapter {
-    pub id: String,
-    pub label: String,
 }
 
 #[derive(Debug, Clone)]
@@ -78,6 +59,7 @@ pub struct StreamOption {
     pub is_hls: bool,
     pub headers: HashMap<String, String>,
     pub subtitle: Option<String>,
+    pub audio: Option<String>,
 }
 
 impl StreamOption {
@@ -87,17 +69,67 @@ impl StreamOption {
     }
 }
 
-#[derive(Debug, Clone)]
-pub struct Page {
-    pub url: String,
-    pub headers: HashMap<String, String>,
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum, Serialize, Deserialize, Default)]
 #[serde(rename_all = "lowercase")]
 pub enum Provider {
     #[default]
-    Allanime,
-    Mangadex,
-    Mangapill,
+    All,
+    Animehub,
+    Hianime,
+    Miruro,
+    #[value(skip)]
+    #[serde(other)]
+    Unknown,
+}
+
+impl Provider {
+    pub fn is_anime(self) -> bool {
+        matches!(
+            self,
+            Provider::All | Provider::Animehub | Provider::Hianime | Provider::Miruro
+        )
+    }
+
+    pub fn display_name(self) -> &'static str {
+        match self {
+            Provider::All => "All Providers",
+            Provider::Animehub => "AnimeHub",
+            Provider::Hianime => "HiAnime",
+            Provider::Miruro => "Miruro",
+            Provider::Unknown => "Unknown",
+        }
+    }
+
+    pub fn cli_name(self) -> &'static str {
+        match self {
+            Provider::All => "all",
+            Provider::Animehub => "animehub",
+            Provider::Hianime => "hianime",
+            Provider::Miruro => "miruro",
+            Provider::Unknown => "unknown",
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_legacy_provider_deserialization_fallback() {
+        let p: Provider = serde_json::from_str("\"allanime\"").unwrap();
+        assert_eq!(p, Provider::Unknown);
+        let p: Provider = serde_json::from_str("\"anidb\"").unwrap();
+        assert_eq!(p, Provider::Unknown);
+        let p: Provider = serde_json::from_str("\"senshi\"").unwrap();
+        assert_eq!(p, Provider::Unknown);
+        let p: Provider = serde_json::from_str("\"anineko\"").unwrap();
+        assert_eq!(p, Provider::Unknown);
+    }
+
+    #[test]
+    fn test_unknown_provider_deserialization_fallback() {
+        let p: Provider = serde_json::from_str("\"future_provider\"").unwrap();
+        assert_eq!(p, Provider::Unknown);
+    }
 }

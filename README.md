@@ -5,18 +5,6 @@
 
 anv is a terminal-native anime launcher for people who think tmux panes and watchlists belong together. Point it at a title, pick your episode, and drop straight into `mpv` without touching a browser tab.
 
-## Why terminal otaku dig it
-- Curated for AllAnime streams – fast GraphQL search with zero spoiler thumbnails.
-- Sub or dub on demand via `--dub`; switches the query and history tagging automatically.
-- Episode selector behaves like a shell picker: arrow keys, `Enter`, `Esc` to bail.
-- Remembers what you watched last night, including translation choice – `anv history` drops you right back in.
-- Reads manga too – `anv --manga` fetches chapters and pipes pages directly to your image viewer (mpv by default).
-- Manga page cache supports custom location via `--cache-dir`.
-- Jump directly to an episode with `-e` or `--episode` to skip the selection menu.
-- Fires up `mpv` (or whatever you set as `player` in config) with the highest-quality stream it can negotiate.
-- Syncs watch progress to MyAnimeList – sets start/finish dates, marks completed automatically.
-- Browse your MAL **Plan to Watch** list with `anv watchlist` and start streaming in one step – no separate search needed.
-
 ## Install it
 
 ### Install prebuilt binaries via shell script
@@ -36,10 +24,10 @@ powershell -ExecutionPolicy Bypass -c "(irm https://github.com/shravanasati/anv/
 Pre-built binaries for all platforms are available on [GitHub Releases](https://github.com/shravanasati/anv/releases).
 
 
-### Cargo
+<!-- ### Cargo
 ```bash
 cargo install anv
-```
+``` -->
 
 ### Updating
 
@@ -51,6 +39,15 @@ anv-update
 
 > **Note:** If something breaks or streams stop working, run `anv-update` first before raising an issue — most provider-related breakages are fixed in patch releases.
 
+### Dependencies
+
+anv depends on **mpv** to play media. It is a necessary requirement. Ensure `mpv` is installed and available in your `PATH`.
+
+MPV installation docs: https://mpv.io/installation/
+
+If you wish to download episodes, you will need to install ffmpeg, yt-dlp, and aria2c, depending on the downloader engines you wish to use. (see below)
+
+**Optional (`miruro` provider):** If you use the `miruro` provider and encounter Cloudflare blocks, install [curl-impersonate](https://github.com/lexiforest/curl-impersonate/releases) (`curl-impersonate` or `curl_chrome136` / `curl_firefox135` in `PATH`) — `anv` will automatically fall back to it when needed.
 
 ## Quick start quests
 
@@ -59,19 +56,24 @@ Search and stream:
 anv "bocchi the rock"
 ```
 
+Specify a provider (e.g. `animehub`, `hianime`, `miruro`):
+```bash
+anv -p hianime "bocchi the rock"
+```
+
 Prefer the dub:
 ```bash
 anv --dub "demon slayer"
 ```
 
-Read manga chapters:
+Automatic skip opening and ending (enabled by default):
 ```bash
-anv --manga "one punch man"
+anv "solo leveling" # uses AniSkip API
 ```
 
-Read manga with a custom cache directory:
+Disable skipping or skip recaps on the fly:
 ```bash
-anv --manga --cache-dir "/tmp/anv-cache" "one punch man"
+anv --skip-op=false --skip-recap=true "bocchi the rock"
 ```
 
 Jump back to last night's cliffhanger:
@@ -89,6 +91,12 @@ Watch in binge mode (automatically play subsequent episodes):
 anv -e 1 -b "bocchi the rock"
 ```
 
+Download episode(s) instead of playing:
+```bash
+anv -D 4 "bocchi the rock"
+anv -D 1-5 "bocchi the rock"
+```
+
 Pick from your MAL Plan to Watch list and stream:
 ```bash
 anv watchlist
@@ -99,14 +107,75 @@ Same, but start dubbed and jump to episode 1:
 anv watchlist -d -e 1
 ```
 
+Browse your MAL Currently Watching list:
+```bash
+anv watching
+```
+
+Same, but automatically pick the next episode based on your MAL progress (`-e` supported too):
+```bash
+anv watching -n
+```
+
+
 Set a custom player (e.g. tuned mpv build):
 ```bash
 # via environment variable
 export ANV_PLAYER="/usr/bin/mpv --ytdl-format=best"
 anv "naruto"
 
-# or permanently in ~/.config/anv/config.toml
-# player = "/usr/bin/mpv --ytdl-format=best"
+# or permanently in ~/.config/anv/config.toml (see Configuration section)
+```
+
+## Configuration
+
+The config file lives at `~/.config/anv/config.toml` (Linux/macOS) or `%APPDATA%\anv\config.toml` (Windows).
+
+```toml
+# player — media player command (default: "mpv")
+#           also overridable with ANV_PLAYER env var
+player = "mpv"
+
+# binge          — set to true to auto-play the next episode without prompting
+#                  (can also be enabled per-session with the --binge flag)
+binge = false
+
+# auto_play_next — set to true to automatically resume from the next episode
+#                  instead of the last watched episode in history/watchlist
+auto_play_next = false
+
+# preferred_provider — content provider to use by default when -p / --provider flag is omitted (default: "all")
+# possible values: all, animehub, hianime, miruro
+preferred_provider = "all"
+
+[mal]
+# client_id — your MAL API client ID
+#               register at https://myanimelist.net/apiconfig
+#               redirect URI must be: http://localhost:11422/callback
+client_id = "<your-client-id>"
+
+[sync]
+enabled = false
+
+[aniskip]
+# skip_op       — skip opening (default: true)
+# skip_ed       — skip ending (default: true)
+# skip_mixed_op — skip mixed opening (default: false)
+# skip_mixed_ed — skip mixed ending (default: false)
+# skip_recap    — skip recap (default: false)
+skip_op = true
+skip_ed = true
+
+# quality       — stream quality selection strategy across all providers ("select", "highest", "lowest")
+#                 "select"  — prompt to choose from available resolutions (default)
+#                 "highest" — automatically select highest available resolution
+#                 "lowest"  — automatically select lowest available resolution
+quality = "select"
+
+[download]
+# dir        — download output directory (default: current directory ".")
+# downloader — downloader engine: "ffmpeg", "ytdlp" (or "yt-dlp"), "ytdlp+aria2c" (default: "ffmpeg")
+downloader = "ffmpeg"
 ```
 
 ## MAL sync
@@ -125,15 +194,7 @@ Copy the **Client ID**.
 
 **2. Add it to your config**
 
-The config file lives at `~/.config/anv/config.toml` (Linux/macOS) or `%APPDATA%\anv\config.toml` (Windows).
-
-```toml
-[mal]
-client_id = "<your-client-id>"
-
-[sync]
-enabled = true
-```
+Set your `client_id` in the configuration file (see the [Configuration](#configuration) section above).
 
 **3. Authenticate**
 
@@ -150,21 +211,45 @@ This opens your browser to the MAL authorisation page. After you approve, the to
 | `anv sync enable mal` | Authenticate with MAL (runs OAuth flow if no token stored) |
 | `anv sync status` | Show whether sync is enabled, token validity, and expiry |
 | `anv sync disable` | Disable sync (`sync.enabled = false` in config) |
+| `anv watching` | Browse your "Currently Watching" list from MAL |
+| `anv watchlist` | Browse your "Plan to Watch" list from MAL |
 
-### Watchlist
+### Watchlist and Currently Watching
 
-`anv watchlist` pulls your **Plan to Watch** list directly from MAL and lets you pick a title to stream — no search step required.
+`anv watching` and `anv watchlist` pull your lists directly from MAL and let you pick a title to stream — no search step required.
 
 ```bash
-anv watchlist          # sub (default)
+anv watching           # resume from Currently Watching
+anv watching -n        # auto-increment to next episode
+anv watchlist          # pick from Plan to Watch (default: sub)
 anv watchlist -d       # dubbed
 anv watchlist -b       # binge mode
 anv watchlist -e 5     # start at episode 5
 ```
 
-**What it shows:** only titles that are currently airing or have finished airing. Anime that hasn't premiered yet (`not_yet_aired`) is automatically hidden so the list stays actionable. Each entry shows an episode count and a `· airing` or `· finished` tag.
+**What it shows:**
+- **Watching:** shows titles you're currently watching, including your current progress (e.g., `[3/12 ep]`).
+- **Watchlist:** shows titles that are currently airing or have finished airing from your "Plan to Watch" list.
 
-### How sync works
+Anime that hasn't premiered yet (`not_yet_aired`) is automatically hidden so the list stays actionable. Each entry shows an episode count and relevant status tags.
+
+## Automatic Skipping (AniSkip)
+
+anv integrates with the [AniSkip](https://aniskip.com/) database to automatically skip openings, endings, and recaps during playback.
+
+### CLI Flags
+
+| Flag | Description |
+|---|---|
+| `--skip-op=<bool>` | Skip opening sequences (default: true) |
+| `--skip-ed=<bool>` | Skip ending sequences (default: true) |
+| `--skip-mixed-op=<bool>` | Skip mixed opening sequences |
+| `--skip-mixed-ed=<bool>` | Skip mixed ending sequences |
+| `--skip-recap=<bool>` | Skip recap sequences |
+
+To see if AniSkip is working or troubleshoot missing skip times, run anv with `ANV_DEBUG=1`.
+
+## Tips and tweaks
 
 After each episode finishes playing:
 
@@ -172,34 +257,35 @@ After each episode finishes playing:
 2. **Progress update** — if the status on MAL is already `watching` and only the episode count changes, anv updates silently with no prompt. If the status is changing (e.g. adding to list for the first time, or reaching the final episode), anv asks for confirmation first.
 3. **Dates are set automatically:**
    - `start_date` is sent when you first start watching (not on list, or previously `plan_to_watch`).
-   - `finish_date` is sent when anv marks the show as `completed`.
-
-## How the flow feels
-
-1. CLI asks AllAnime for matching series and shows you a clean list.
-2. Pick a show; anv fetches available episode numbers for the chosen translation.
-3. Episode picker highlights your last watched entry so Enter instantly resumes; Esc backs out like a prompt should.
-4. Streams are resolved through AllAnime's clock API and piped to `mpv` with the right headers and subtitles.
-5. History gets updated in `~/.local/share/anv/history.json` (Linux; platform-specific on others) so the next session remembers everything.
-6. If MAL sync is enabled, watch progress is synced silently or with a brief confirmation depending on what changed.
+   - `finish_date` is sent when anv marks the show as `completed`. -->
 
 ## Tips and tweaks
 - Keep `mpv` upgraded – some providers only serve DASH/HLS variants that older builds struggle with.
 - If you want to experiment with custom players, set `player` in `~/.config/anv/config.toml` or use the `ANV_PLAYER` environment variable (env overrides config).
-- Use `--cache-dir <DIR>` if you want manga page cache files somewhere specific (faster disk, larger partition, etc.).
+- Use `-p <PROVIDER>` or `--provider <PROVIDER>` to specify a content provider (`animehub`, `hianime`, `miruro`).
 - Use `-e <EP>` to skip the interactive episode selector and start playing a specific episode immediately.
-- Run `anv-update` to pull the latest release whenever streams break or a new AllAnime quirk surfaces.
+- Use `-n` or `--next-episode` to automatically resume from the next episode based on your history or MAL status.
+- Set `auto_play_next = true` in your config to make `-n` the default behavior.
+- Run `anv-update` to pull the latest release whenever streams break or a new provider quirk surfaces.
 - Run `anv sync status` to quickly check if your MAL token is still valid before a long watch session.
-- `anv watchlist` is the fastest path from "what should I watch?" to actually watching it — the MAL→AllAnime mapping is cached after the first run, so subsequent launches are instant.
+- Use `-D <RANGE>` / `--download <RANGE>` to download single episodes or episode ranges instead of streaming.
+- Customize the downloader engine under `[download].downloader` in your config file (`ffmpeg`, `ytdlp`, or `ytdlp+aria2c`) (yt-dlp is typically the fastest).
+- `anv watching` and `anv watchlist` are the fastest paths from "what should I watch?" to actually watching it — the MAL mapping is cached after the first run, so subsequent launches are instant.
 
 ## Troubleshooting
 
 > **First step for any breakage:** run `anv-update` to make sure you are on the latest release before raising an issue. Most provider and stream failures are already fixed in the newest version.
 
 - `mpv` not found: install it or set `player` in your config (or `ANV_PLAYER` env var).
-- Streams empty: AllAnime occasionally throttles or shuffles providers; run `anv-update`, then try again.
+- Streams empty: providers occasionally throttle or shuffle streams; run `anv-update`, then try again.
 - History file corrupted: delete the JSON under your data dir and anv recreates it on launch.
 - MAL sync not working: run `anv sync status` to check token state, then `anv sync enable mal` to re-authenticate if needed.
+
+## Credits
+
+anv was originally inspired by and started as a port of [ani-cli](https://github.com/pystardust/ani-cli).
+
+Huge thanks to [curd](https://github.com/Wraient/curd) as well.
 
 ## License
 

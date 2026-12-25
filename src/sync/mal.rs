@@ -25,6 +25,9 @@ const MAL_API_BASE: &str = "https://api.myanimelist.net/v2";
 const OAUTH_PORT: u16 = 11422;
 const OAUTH_REDIRECT_URI: &str = "http://localhost:11422/callback";
 const CODE_VERIFIER_LEN: usize = 64;
+const MAL_HTTP_TIMEOUT: Duration = Duration::from_secs(30);
+const MAL_SEARCH_LIMIT: &str = "5";
+const MAL_ANIMELIST_LIMIT: usize = 100;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct MalToken {
@@ -70,11 +73,23 @@ impl MalToken {
     }
 }
 
-/// Persistent cache that maps AllAnime show IDs to MAL anime IDs.
+use crate::types::Provider;
+
+/// Persistent cache that maps provider show IDs to MAL anime IDs.
 /// The confirmation dialog is shown only for IDs not yet in this cache.
+///
+/// Field routing:
+/// - `animehub_entries` — AnimeHub show IDs
+/// - `hianime_entries` — HiAnime show IDs (needed for reverse `mal_id -> show_id`
+///   lookups in `watching` / `watchlist`)
 #[derive(Debug, Default, Serialize, Deserialize)]
 pub struct MalIdCache {
-    entries: HashMap<String, u32>,
+    #[serde(default)]
+    animehub_entries: HashMap<String, u32>,
+    #[serde(default)]
+    hianime_entries: HashMap<String, u32>,
+    #[serde(default)]
+    miruro_entries: HashMap<String, u32>,
 }
 
 impl MalIdCache {
@@ -94,27 +109,60 @@ impl MalIdCache {
             .with_context(|| format!("failed to parse ID cache {}", path.display()))
     }
 
-    pub fn get(&self, allanime_id: &str) -> Option<u32> {
-        self.entries.get(allanime_id).copied()
+    /// Per-provider cache bucket.
+    fn bucket(&self, provider: Provider) -> Option<&HashMap<String, u32>> {
+        match provider {
+            Provider::Animehub => Some(&self.animehub_entries),
+            Provider::Hianime => Some(&self.hianime_entries),
+            Provider::Miruro => Some(&self.miruro_entries),
+            _ => None,
+        }
     }
 
-    /// Reverse lookup: given a MAL anime ID, return the AllAnime show ID if it
-    /// was previously cached 
-    pub fn get_allanime_id(&self, mal_id: u32) -> Option<String> {
-        self.entries
+    fn bucket_mut(&mut self, provider: Provider) -> Option<&mut HashMap<String, u32>> {
+        match provider {
+            Provider::Animehub => Some(&mut self.animehub_entries),
+            Provider::Hianime => Some(&mut self.hianime_entries),
+            Provider::Miruro => Some(&mut self.miruro_entries),
+            _ => None,
+        }
+    }
+
+    pub fn get(&self, show_id: &str, provider: Provider) -> Option<u32> {
+        self.bucket(provider)?.get(show_id).copied()
+    }
+
+    /// Reverse lookup: given a MAL anime ID, return the provider show ID if it
+    /// was previously cached
+    pub fn get_cached_id(&self, mal_id: u32, provider: Provider) -> Option<String> {
+        self.bucket(provider)?
             .iter()
             .find(|(_, v)| **v == mal_id)
             .map(|(k, _)| k.clone())
     }
 
-    pub fn insert_and_save(&mut self, allanime_id: &str, mal_id: u32) -> Result<()> {
-        self.entries.insert(allanime_id.to_string(), mal_id);
+    pub fn insert_and_save(
+        &mut self,
+        show_id: &str,
+        mal_id: u32,
+        provider: Provider,
+    ) -> Result<()> {
+        if let Some(bucket) = self.bucket_mut(provider) {
+            if bucket.len() >= 1000 {
+                // Keep the cache capped at 1000 entries by removing arbitrary 200 items when full
+                let keys_to_remove: Vec<String> = bucket.keys().take(200).cloned().collect();
+                for k in keys_to_remove {
+                    bucket.remove(&k);
+                }
+            }
+            bucket.insert(show_id.to_string(), mal_id);
+        }
         let path = Self::cache_path()?;
         if let Some(parent) = path.parent() {
             fs::create_dir_all(parent)
                 .with_context(|| format!("failed to create data directory {}", parent.display()))?;
         }
-        let data = serde_json::to_string_pretty(self).context("failed to serialize ID cache")?;
+        let data = serde_json::to_string(self).context("failed to serialize ID cache")?;
         fs::write(&path, data)
             .with_context(|| format!("failed to write ID cache to {}", path.display()))?;
         Ok(())
@@ -143,8 +191,9 @@ pub struct MalWatchlistEntry {
     pub num_episodes: u32,
     /// Airing status: `"finished_airing"`, `"currently_airing"`, or `"not_yet_aired"`.
     pub airing_status: String,
+    /// Number of episodes watched (from user's list status), if available.
+    pub num_episodes_watched: Option<u32>,
 }
-
 
 #[derive(Debug, Deserialize)]
 struct AnimelistResponse {
@@ -156,6 +205,7 @@ struct AnimelistResponse {
 #[derive(Debug, Deserialize)]
 struct AnimelistNode {
     node: AnimelistDetail,
+    list_status: Option<CurrentListStatus>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -166,6 +216,8 @@ struct AnimelistDetail {
     num_episodes: u32,
     #[serde(default)]
     status: String,
+    #[serde(default)]
+    alternative_titles: AlternativeTitles,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -204,20 +256,27 @@ pub struct MalClient {
     client_id: String,
     http: Client,
     pub token: MalToken,
-    /// Persistent cache mapping AllAnime show IDs → MAL anime IDs.
+    /// Persistent cache mapping provider show IDs → MAL anime IDs.
     /// Loaded once when the client is constructed; saved on every new mapping.
     id_cache: std::sync::Mutex<MalIdCache>,
     /// Show IDs the user has declined to sync during this session.
     /// Any show_id in here is silently skipped for the rest of the process.
     skipped_ids: std::sync::Mutex<std::collections::HashSet<String>>,
+    /// Whether to prefer English alternative titles over the default Japanese
+    /// title when displaying MAL watchlist/watching entries.
+    prefer_english_titles: bool,
 }
 
 impl MalClient {
     /// Build a `MalClient` from an existing (possibly expired) token.
     /// Call `MalClient::authenticate` first if no token exists.
-    pub async fn from_token(client_id: String, token: MalToken) -> Result<Self> {
+    pub async fn from_token(
+        client_id: String,
+        token: MalToken,
+        prefer_english_titles: bool,
+    ) -> Result<Self> {
         let http = Client::builder()
-            .timeout(Duration::from_secs(30))
+            .timeout(MAL_HTTP_TIMEOUT)
             .build()
             .context("failed to build HTTP client")?;
 
@@ -232,6 +291,7 @@ impl MalClient {
             token,
             id_cache: std::sync::Mutex::new(id_cache),
             skipped_ids: std::sync::Mutex::new(std::collections::HashSet::new()),
+            prefer_english_titles,
         };
 
         if client.token.is_expired() {
@@ -274,7 +334,7 @@ impl MalClient {
         println!("Authorization code received. Exchanging for token...");
 
         let http = Client::builder()
-            .timeout(Duration::from_secs(30))
+            .timeout(MAL_HTTP_TIMEOUT)
             .build()
             .context("failed to build HTTP client")?;
 
@@ -395,7 +455,13 @@ impl MalClient {
     fn sanitize_query(query: &str) -> String {
         query
             .chars()
-            .map(|c| if c.is_alphanumeric() || c == ' ' || c == '-' { c } else { ' ' })
+            .map(|c| {
+                if c.is_alphanumeric() || c == ' ' || c == '-' {
+                    c
+                } else {
+                    ' '
+                }
+            })
             .collect::<String>()
             .split_whitespace()
             .collect::<Vec<_>>()
@@ -420,7 +486,7 @@ impl MalClient {
                 .bearer_auth(&self.token.access_token)
                 .query(&[
                     ("q", sanitized.as_str()),
-                    ("limit", "5"),
+                    ("limit", MAL_SEARCH_LIMIT),
                     ("fields", "id,title,alternative_titles"),
                 ])
                 .send()
@@ -597,8 +663,16 @@ impl MalClient {
 }
 
 impl SyncProvider for MalClient {
-    async fn sync_episode(&self, show_id: &str, show_title: &str, ep_num: u32) -> Result<()> {
-        self.do_sync_episode(show_id, show_title, ep_num).await
+    async fn sync_episode(
+        &self,
+        show_id: &str,
+        show_title: &str,
+        ep_num: u32,
+        provider: Provider,
+        mal_id: Option<u32>,
+    ) -> Result<()> {
+        self.do_sync_episode(show_id, show_title, ep_num, provider, mal_id)
+            .await
     }
 }
 
@@ -636,11 +710,19 @@ impl MalClient {
         })
     }
 
-    /// Fetch all anime with `plan_to_watch` status from the authenticated user's MAL list.
     pub async fn fetch_plan_to_watch(&self) -> Result<Vec<MalWatchlistEntry>> {
+        self.fetch_list("plan_to_watch").await
+    }
+
+    pub async fn fetch_watching(&self) -> Result<Vec<MalWatchlistEntry>> {
+        self.fetch_list("watching").await
+    }
+
+    async fn fetch_list(&self, status: &str) -> Result<Vec<MalWatchlistEntry>> {
         let mut entries: Vec<MalWatchlistEntry> = Vec::new();
         let mut next_url: Option<String> = Some(format!(
-            "{MAL_API_BASE}/users/@me/animelist?status=plan_to_watch&limit=100&fields=num_episodes,status"
+            "{MAL_API_BASE}/users/@me/animelist?status={}&limit={MAL_ANIMELIST_LIMIT}&fields=num_episodes,status,list_status,alternative_titles",
+            status
         ));
 
         while let Some(url) = next_url {
@@ -662,11 +744,27 @@ impl MalClient {
                 if node.node.status == "not_yet_aired" {
                     continue;
                 }
+                let title = if self.prefer_english_titles {
+                    let en = &node.node.alternative_titles.en;
+                    if en.is_empty() {
+                        node.node.title
+                    } else {
+                        en.clone()
+                    }
+                } else {
+                    let ja = &node.node.alternative_titles.ja;
+                    if ja.is_empty() {
+                        node.node.title
+                    } else {
+                        ja.clone()
+                    }
+                };
                 entries.push(MalWatchlistEntry {
                     mal_id: node.node.id,
-                    title: node.node.title,
+                    title,
                     num_episodes: node.node.num_episodes,
                     airing_status: node.node.status,
+                    num_episodes_watched: node.list_status.map(|s| s.num_episodes_watched),
                 });
             }
 
@@ -676,48 +774,70 @@ impl MalClient {
         Ok(entries)
     }
 
-    pub fn cached_allanime_id(&self, mal_id: u32) -> Option<String> {
-        self.id_cache.lock().unwrap().get_allanime_id(mal_id)
+    fn lock_cache(&self) -> std::sync::MutexGuard<'_, MalIdCache> {
+        self.id_cache.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    pub fn cache_allanime_id(&self, allanime_id: &str, mal_id: u32) {
-        if let Err(err) = self
-            .id_cache
-            .lock()
-            .unwrap()
-            .insert_and_save(allanime_id, mal_id)
-        {
+    fn lock_skipped(&self) -> std::sync::MutexGuard<'_, std::collections::HashSet<String>> {
+        self.skipped_ids.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    pub fn cached_id(&self, mal_id: u32, provider: Provider) -> Option<String> {
+        self.lock_cache().get_cached_id(mal_id, provider)
+    }
+
+    pub fn cache_id(&self, show_id: &str, mal_id: u32, provider: Provider) {
+        if let Err(err) = self.lock_cache().insert_and_save(show_id, mal_id, provider) {
             eprintln!("[watchlist] Warning: could not save ID cache: {err}");
         }
     }
 
-    /// Full sync flow for one episode. Resolves the MAL ID (from internal cache
-    /// or via search + user confirmation), checks current remote state, skips
-    /// if MAL already tracks at least this episode, prompts the user when the
-    /// status is changing, and posts the patch request.
-    async fn do_sync_episode(&self, show_id: &str, show_title: &str, ep_num: u32) -> Result<()> {
-        // 1. Resolve MAL ID — check internal cache first.
-        if self.skipped_ids.lock().unwrap().contains(show_id) {
-            return Ok(()); // user already declined this show this session
-        }
-        let cached_id = self.id_cache.lock().unwrap().get(show_id);
-        let mal_id = if let Some(id) = cached_id {
+    /// Full sync flow for one episode. Resolves the MAL ID (from the caller's
+    /// already-resolved ID, the internal cache, or via search + user
+    /// confirmation), checks current remote state, skips if MAL already tracks
+    /// at least this episode, prompts the user when the status is changing, and
+    /// posts the patch request.
+    async fn do_sync_episode(
+        &self,
+        show_id: &str,
+        show_title: &str,
+        ep_num: u32,
+        provider: Provider,
+        resolved_id: Option<u32>,
+    ) -> Result<()> {
+        let mal_id = if let Some(id) = resolved_id {
+            // Trust the caller-provided ID and remember it for later lookups so
+            // subsequent episodes don't re-resolve (and don't re-prompt).
+            if self.lock_cache().get(show_id, provider).is_none() {
+                if let Err(err) = self.lock_cache().insert_and_save(show_id, id, provider) {
+                    eprintln!("[sync] Warning: could not save ID cache: {err}");
+                }
+            }
             id
         } else {
-            match self.resolve_and_confirm_mal_id(show_title).await {
-                Ok(Some(id)) => {
-                    if let Err(err) = self.id_cache.lock().unwrap().insert_and_save(show_id, id) {
-                        eprintln!("[sync] Warning: could not save ID cache: {err}");
+            // Resolve from cache, else search + user confirmation.
+            if self.lock_skipped().contains(show_id) {
+                return Ok(()); // user already declined this show this session
+            }
+            let cached_id = self.lock_cache().get(show_id, provider);
+            if let Some(id) = cached_id {
+                id
+            } else {
+                match self.resolve_and_confirm_mal_id(show_title).await {
+                    Ok(Some(id)) => {
+                        if let Err(err) = self.lock_cache().insert_and_save(show_id, id, provider) {
+                            eprintln!("[sync] Warning: could not save ID cache: {err}");
+                        }
+                        id
                     }
-                    id
-                }
-                Ok(None) => {
-                    self.skipped_ids.lock().unwrap().insert(show_id.to_string());
-                    return Ok(());
-                }
-                Err(err) => {
-                    eprintln!("[sync] MAL ID resolution failed: {err}");
-                    return Ok(());
+                    Ok(None) => {
+                        self.lock_skipped().insert(show_id.to_string());
+                        return Ok(());
+                    }
+                    Err(err) => {
+                        eprintln!("[sync] MAL ID resolution failed: {err}");
+                        return Ok(());
+                    }
                 }
             }
         };
@@ -875,13 +995,17 @@ pub async fn build_mal_client_if_enabled(cfg: &AppConfig) -> Option<MalClient> {
         return None;
     }
     match MalToken::load() {
-        Ok(Some(token)) => match MalClient::from_token(cfg.mal.client_id.clone(), token).await {
-            Ok(client) => Some(client),
-            Err(err) => {
-                eprintln!("[sync] Failed to initialize MAL client: {err}");
-                None
+        Ok(Some(token)) => {
+            match MalClient::from_token(cfg.mal.client_id.clone(), token, cfg.prefer_english_titles)
+                .await
+            {
+                Ok(client) => Some(client),
+                Err(err) => {
+                    eprintln!("[sync] Failed to initialize MAL client: {err}");
+                    None
+                }
             }
-        },
+        }
         Ok(None) => {
             eprintln!(
                 "[sync] Sync is enabled but no MAL token found. Run `anv sync enable mal` first."
@@ -892,5 +1016,35 @@ pub async fn build_mal_client_if_enabled(cfg: &AppConfig) -> Option<MalClient> {
             eprintln!("[sync] Failed to load MAL token: {err}");
             None
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_mal_id_cache_deserialization_with_legacy_and_unknown_fields() {
+        let legacy_json = r#"{
+            "entries": {"old-show": 1234},
+            "anidb_entries": {"gate-1759": 5678},
+            "anineko_entries": {"123": 456},
+            "animehub_entries": {"abc": 789},
+            "hianime_entries": {"naruto-1335": 20},
+            "miruro_entries": {"bocchi-123": 47917}
+        }"#;
+        let cache: MalIdCache = serde_json::from_str(legacy_json).unwrap();
+        assert_eq!(cache.get("abc", Provider::Animehub), Some(789));
+        assert_eq!(cache.get("naruto-1335", Provider::Hianime), Some(20));
+        assert_eq!(cache.get("bocchi-123", Provider::Miruro), Some(47917));
+        assert_eq!(
+            cache.get_cached_id(47917, Provider::Miruro).as_deref(),
+            Some("bocchi-123")
+        );
+        assert_eq!(
+            cache.get_cached_id(20, Provider::Hianime).as_deref(),
+            Some("naruto-1335")
+        );
+        assert_eq!(cache.get("gate-1759", Provider::Unknown), None);
     }
 }
