@@ -88,6 +88,8 @@ pub struct MalIdCache {
     animehub_entries: HashMap<String, u32>,
     #[serde(default)]
     hianime_entries: HashMap<String, u32>,
+    #[serde(default)]
+    miruro_entries: HashMap<String, u32>,
 }
 
 impl MalIdCache {
@@ -112,6 +114,7 @@ impl MalIdCache {
         match provider {
             Provider::Animehub => Some(&self.animehub_entries),
             Provider::Hianime => Some(&self.hianime_entries),
+            Provider::Miruro => Some(&self.miruro_entries),
             _ => None,
         }
     }
@@ -120,6 +123,7 @@ impl MalIdCache {
         match provider {
             Provider::Animehub => Some(&mut self.animehub_entries),
             Provider::Hianime => Some(&mut self.hianime_entries),
+            Provider::Miruro => Some(&mut self.miruro_entries),
             _ => None,
         }
     }
@@ -1026,11 +1030,17 @@ mod tests {
             "anidb_entries": {"gate-1759": 5678},
             "anineko_entries": {"123": 456},
             "animehub_entries": {"abc": 789},
-            "hianime_entries": {"naruto-1335": 20}
+            "hianime_entries": {"naruto-1335": 20},
+            "miruro_entries": {"bocchi-123": 47917}
         }"#;
         let cache: MalIdCache = serde_json::from_str(legacy_json).unwrap();
         assert_eq!(cache.get("abc", Provider::Animehub), Some(789));
         assert_eq!(cache.get("naruto-1335", Provider::Hianime), Some(20));
+        assert_eq!(cache.get("bocchi-123", Provider::Miruro), Some(47917));
+        assert_eq!(
+            cache.get_cached_id(47917, Provider::Miruro).as_deref(),
+            Some("bocchi-123")
+        );
         assert_eq!(
             cache.get_cached_id(20, Provider::Hianime).as_deref(),
             Some("naruto-1335")

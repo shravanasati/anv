@@ -59,6 +59,7 @@ pub struct StreamOption {
     pub is_hls: bool,
     pub headers: HashMap<String, String>,
     pub subtitle: Option<String>,
+    pub audio: Option<String>,
 }
 
 impl StreamOption {
@@ -75,6 +76,7 @@ pub enum Provider {
     All,
     Animehub,
     Hianime,
+    Miruro,
     #[value(skip)]
     #[serde(other)]
     Unknown,
@@ -82,7 +84,10 @@ pub enum Provider {
 
 impl Provider {
     pub fn is_anime(self) -> bool {
-        matches!(self, Provider::All | Provider::Animehub | Provider::Hianime)
+        matches!(
+            self,
+            Provider::All | Provider::Animehub | Provider::Hianime | Provider::Miruro
+        )
     }
 
     pub fn display_name(self) -> &'static str {
@@ -90,6 +95,7 @@ impl Provider {
             Provider::All => "All Providers",
             Provider::Animehub => "AnimeHub",
             Provider::Hianime => "HiAnime",
+            Provider::Miruro => "Miruro",
             Provider::Unknown => "Unknown",
         }
     }
@@ -99,6 +105,7 @@ impl Provider {
             Provider::All => "all",
             Provider::Animehub => "animehub",
             Provider::Hianime => "hianime",
+            Provider::Miruro => "miruro",
             Provider::Unknown => "unknown",
         }
     }

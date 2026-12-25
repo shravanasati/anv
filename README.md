@@ -47,6 +47,8 @@ MPV installation docs: https://mpv.io/installation/
 
 If you wish to download episodes, you will need to install ffmpeg, yt-dlp, and aria2c, depending on the downloader engines you wish to use. (see below)
 
+**Optional (`miruro` provider):** If you use the `miruro` provider and encounter Cloudflare blocks, install [curl-impersonate](https://github.com/lexiforest/curl-impersonate/releases) (`curl-impersonate` or `curl_chrome136` / `curl_firefox135` in `PATH`) — `anv` will automatically fall back to it when needed.
+
 ## Quick start quests
 
 Search and stream:
@@ -54,7 +56,7 @@ Search and stream:
 anv "bocchi the rock"
 ```
 
-Specify a provider (e.g. `animehub`, `hianime`):
+Specify a provider (e.g. `animehub`, `hianime`, `miruro`):
 ```bash
 anv -p hianime "bocchi the rock"
 ```
@@ -143,7 +145,7 @@ binge = false
 auto_play_next = false
 
 # preferred_provider — content provider to use by default when -p / --provider flag is omitted (default: "all")
-# possible values: all, animehub, hianime
+# possible values: all, animehub, hianime, miruro
 preferred_provider = "all"
 
 [mal]
@@ -260,7 +262,7 @@ After each episode finishes playing:
 ## Tips and tweaks
 - Keep `mpv` upgraded – some providers only serve DASH/HLS variants that older builds struggle with.
 - If you want to experiment with custom players, set `player` in `~/.config/anv/config.toml` or use the `ANV_PLAYER` environment variable (env overrides config).
-- Use `-p <PROVIDER>` or `--provider <PROVIDER>` to specify a content provider (`animehub`, `hianime`).
+- Use `-p <PROVIDER>` or `--provider <PROVIDER>` to specify a content provider (`animehub`, `hianime`, `miruro`).
 - Use `-e <EP>` to skip the interactive episode selector and start playing a specific episode immediately.
 - Use `-n` or `--next-episode` to automatically resume from the next episode based on your history or MAL status.
 - Set `auto_play_next = true` in your config to make `-n` the default behavior.

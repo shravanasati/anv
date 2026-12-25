@@ -256,15 +256,7 @@ async fn run_downloader(
     Ok(())
 }
 
-pub async fn download_with_ffmpeg(stream: &StreamOption, output_path: &Path) -> Result<()> {
-    let mut args = vec![
-        "-y".to_string(),
-        "-hide_banner".to_string(),
-        "-loglevel".to_string(),
-        "error".to_string(),
-        "-stats".to_string(),
-    ];
-
+fn push_ffmpeg_input(args: &mut Vec<String>, stream: &StreamOption, input_url: &str) {
     if !stream.headers.is_empty() {
         let mut header_str = String::new();
         for (k, v) in &stream.headers {
@@ -295,7 +287,22 @@ pub async fn download_with_ffmpeg(stream: &StreamOption, output_path: &Path) -> 
     }
 
     args.push("-i".to_string());
-    args.push(stream.url.clone());
+    args.push(input_url.to_string());
+}
+
+pub async fn download_with_ffmpeg(stream: &StreamOption, output_path: &Path) -> Result<()> {
+    let mut args = vec![
+        "-y".to_string(),
+        "-hide_banner".to_string(),
+        "-loglevel".to_string(),
+        "error".to_string(),
+        "-stats".to_string(),
+    ];
+
+    push_ffmpeg_input(&mut args, stream, &stream.url);
+    if let Some(audio) = &stream.audio {
+        push_ffmpeg_input(&mut args, stream, audio);
+    }
     args.push("-c".to_string());
     args.push("copy".to_string());
     args.push("-bsf:a".to_string());

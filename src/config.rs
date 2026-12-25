@@ -136,6 +136,7 @@ where
         "all" => Provider::All,
         "animehub" => Provider::Animehub,
         "hianime" => Provider::Hianime,
+        "miruro" => Provider::Miruro,
         _ => {
             eprintln!(
                 "Warning: preferred_provider '{raw}' in config is not a valid anime provider. Falling back to 'all'."
@@ -167,7 +168,7 @@ const CONFIG_HEADER: &str = "# anv configuration
 #
 # preferred_provider    -- content provider to use by default when -p / --provider flag
 #                         is omitted (default: \"all\")
-#                         possible values: all, animehub, hianime
+#                         possible values: all, animehub, hianime, miruro
 #
 # [mal]
 #   client_id -- your MAL API client ID
@@ -410,6 +411,12 @@ preferred_provider = "animehub"
 "#;
         let custom_config: AppConfig = toml::from_str(custom_toml).unwrap();
         assert_eq!(custom_config.preferred_provider, Provider::Animehub);
+
+        let miruro_toml = r#"
+preferred_provider = "miruro"
+"#;
+        let miruro_config: AppConfig = toml::from_str(miruro_toml).unwrap();
+        assert_eq!(miruro_config.preferred_provider, Provider::Miruro);
 
         let legacy_toml = r#"
 preferred_provider = "anidb"

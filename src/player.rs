@@ -127,6 +127,9 @@ pub async fn launch_player(
             cmd.arg(format!("--sub-file={sub}"));
         }
     }
+    if let Some(audio) = &stream.audio {
+        cmd.arg(format!("--audio-file={audio}"));
+    }
     apply_header_args(&mut cmd, &stream.headers);
     // Force HLS demuxing only when the URL gives no `.m3u8` hint (i.e. the
     // `#` workaround in `format_hls_player_url` kicked in). The flag is
@@ -270,15 +273,23 @@ async fn download_subtitle_to_temp(
 }
 
 pub fn apply_header_args(cmd: &mut Command, headers: &std::collections::HashMap<String, String>) {
-    for (key, value) in headers {
+    let mut header_fields: Vec<String> = Vec::new();
+    let mut sorted: Vec<(&String, &String)> = headers.iter().collect();
+    sorted.sort_by_key(|(a, _)| *a);
+
+    for (key, value) in sorted {
         if key.eq_ignore_ascii_case("user-agent") {
             cmd.arg(format!("--user-agent={value}"));
         } else if key.eq_ignore_ascii_case("referer") {
             cmd.arg(format!("--referrer={value}"));
-            cmd.arg(format!("--http-header-fields=Referer: {value}"));
+            header_fields.push(format!("Referer: {value}"));
         } else {
-            cmd.arg(format!("--http-header-fields={key}: {value}"));
+            header_fields.push(format!("{key}: {value}"));
         }
+    }
+
+    if !header_fields.is_empty() {
+        cmd.arg(format!("--http-header-fields={}", header_fields.join(",")));
     }
 }
 
@@ -360,6 +371,7 @@ mod tests {
             is_hls: true,
             headers: HashMap::new(),
             subtitle: None,
+            audio: None,
         };
 
         let options = vec![
@@ -413,9 +425,9 @@ mod tests {
 
         assert!(args.contains(&"--user-agent=TestUA/1.0".to_string()));
         assert!(args.contains(&"--referrer=https://example.com/ref".to_string()));
-        assert!(
-            args.contains(&"--http-header-fields=Referer: https://example.com/ref".to_string())
-        );
-        assert!(args.contains(&"--http-header-fields=X-Custom-Header: custom_val".to_string()));
+        assert!(args.contains(
+            &"--http-header-fields=Referer: https://example.com/ref,X-Custom-Header: custom_val"
+                .to_string()
+        ));
     }
 }

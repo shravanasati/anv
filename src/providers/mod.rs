@@ -3,6 +3,7 @@ use anyhow::{Result, bail};
 
 pub mod animehub;
 pub mod hianime;
+pub mod miruro;
 
 pub const USER_AGENT: &str = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/121.0 Safari/537.36";
 
@@ -64,6 +65,7 @@ pub fn parse_hls_master(
                         is_hls: true,
                         headers,
                         subtitle: None,
+                        audio: None,
                     });
                 }
             }
@@ -82,6 +84,7 @@ pub fn parse_hls_master(
             is_hls: true,
             headers,
             subtitle: None,
+            audio: None,
         });
     } else {
         streams.sort_by_key(|b| std::cmp::Reverse(b.quality_rank));
@@ -150,6 +153,7 @@ macro_rules! delegate_anime {
         match $self {
             Self::Animehub(c) => c.$fn($($arg),*).await,
             Self::Hianime(c) => c.$fn($($arg),*).await,
+            Self::Miruro(c) => c.$fn($($arg),*).await,
         }
     };
 }
@@ -158,6 +162,7 @@ macro_rules! delegate_anime {
 pub enum AnyAnimeClient {
     Animehub(animehub::AnimehubClient),
     Hianime(hianime::HianimeClient),
+    Miruro(miruro::MiruroClient),
 }
 
 impl AnimeProvider for AnyAnimeClient {
@@ -188,6 +193,7 @@ impl Provider {
         match self {
             Provider::Animehub => Ok(AnyAnimeClient::Animehub(animehub::AnimehubClient::new()?)),
             Provider::Hianime => Ok(AnyAnimeClient::Hianime(hianime::HianimeClient::new()?)),
+            Provider::Miruro => Ok(AnyAnimeClient::Miruro(miruro::MiruroClient::new()?)),
             _ => bail!(
                 "Provider '{}' does not support anime streaming.",
                 self.display_name()
@@ -196,7 +202,7 @@ impl Provider {
     }
 
     pub fn all_anime() -> &'static [Provider] {
-        &[Provider::Animehub, Provider::Hianime]
+        &[Provider::Animehub, Provider::Hianime, Provider::Miruro]
     }
 
     pub fn valid_anime_providers() -> String {
