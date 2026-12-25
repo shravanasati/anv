@@ -80,12 +80,14 @@ use crate::types::Provider;
 ///
 /// Field routing:
 /// - `animehub_entries` — AnimeHub show IDs
-/// - HiAnime needs no bucket: it resolves MAL IDs natively via
-///   `HianimeClient::fetch_mal_id` (embed URL carries `/mal/<id>/`).
+/// - `hianime_entries` — HiAnime show IDs (needed for reverse `mal_id -> show_id`
+///   lookups in `watching` / `watchlist`)
 #[derive(Debug, Default, Serialize, Deserialize)]
 pub struct MalIdCache {
     #[serde(default)]
     animehub_entries: HashMap<String, u32>,
+    #[serde(default)]
+    hianime_entries: HashMap<String, u32>,
 }
 
 impl MalIdCache {
@@ -109,6 +111,7 @@ impl MalIdCache {
     fn bucket(&self, provider: Provider) -> Option<&HashMap<String, u32>> {
         match provider {
             Provider::Animehub => Some(&self.animehub_entries),
+            Provider::Hianime => Some(&self.hianime_entries),
             _ => None,
         }
     }
@@ -116,6 +119,7 @@ impl MalIdCache {
     fn bucket_mut(&mut self, provider: Provider) -> Option<&mut HashMap<String, u32>> {
         match provider {
             Provider::Animehub => Some(&mut self.animehub_entries),
+            Provider::Hianime => Some(&mut self.hianime_entries),
             _ => None,
         }
     }
@@ -1021,10 +1025,16 @@ mod tests {
             "entries": {"old-show": 1234},
             "anidb_entries": {"gate-1759": 5678},
             "anineko_entries": {"123": 456},
-            "animehub_entries": {"abc": 789}
+            "animehub_entries": {"abc": 789},
+            "hianime_entries": {"naruto-1335": 20}
         }"#;
         let cache: MalIdCache = serde_json::from_str(legacy_json).unwrap();
         assert_eq!(cache.get("abc", Provider::Animehub), Some(789));
+        assert_eq!(cache.get("naruto-1335", Provider::Hianime), Some(20));
+        assert_eq!(
+            cache.get_cached_id(20, Provider::Hianime).as_deref(),
+            Some("naruto-1335")
+        );
         assert_eq!(cache.get("gate-1759", Provider::Unknown), None);
     }
 }
